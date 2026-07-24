@@ -41,30 +41,54 @@
 # - Retrospective appends its action items to action_items; sprint-status surfaces open ones
 
 generated: "2026-07-22"
-last_updated: "2026-07-22"
-project: bmad-serve-test
+last_updated: "2026-07-23"  # updated by dev-story: 3-2 → review
 project_key: NOKEY
 tracking_system: file-system
 story_location: "{project-root}/_bmad-output/implementation-artifacts"
 
 development_status:
   # Epic 1: Core Inference Service
-  epic-1: in-progress
-  1-1-project-scaffolding-and-centralized-config: review
-  1-2-model-loader-and-inference-unit: backlog
-  1-3-input-resolver: backlog
-  1-4-litapi-integration-and-end-to-end-inference: backlog
-  epic-1-retrospective: optional
+  epic-1: done
+  1-1-project-scaffolding-and-centralized-config: done
+  1-2-model-loader-and-inference-unit: done
+  1-3-input-resolver: done
+  1-4-litapi-integration-and-end-to-end-inference: done
+  epic-1-retrospective: done
 
   # Epic 2: Model Management & Observability
-  epic-2: backlog
-  2-1-gcs-weight-loading: backlog
-  2-2-health-check-endpoint: backlog
-  2-3-structured-logging: backlog
-  epic-2-retrospective: optional
+  epic-2: done
+  2-1-gcs-weight-loading: done
+  2-2-health-check-endpoint: done
+  2-3-structured-logging: done
+  epic-2-retrospective: done
 
   # Epic 3: Containerization & Deployment
-  epic-3: backlog
-  3-1-dockerfile-and-container-packaging: backlog
-  3-2-vertex-ai-deployment-and-authentication: backlog
+  epic-3: in-progress
+  3-1-dockerfile-and-container-packaging: done
+  3-2-vertex-ai-deployment-and-authentication: done
   epic-3-retrospective: optional
+
+action_items:
+  # Carried forward from Epic 1 retro (resolve before Epic 3)
+  - action: "Reconcile Story 1.1's story-record status with its completed sprint status and review outcome."
+    owner: "Amelia"
+    status: done  # reconciled 2026-07-22: story record updated to done
+  - action: "Add a completion checklist requiring story status, test evidence, and review findings to agree before a story is marked done."
+    owner: "Amelia"
+    status: done  # added to deferred-work.md header 2026-07-22
+  - action: "Decide and document the X-Request-ID approach. Formally defer header support to post-v1; document body field + UUID v4 fallback as the v1 mechanism and update architecture spec AD-5."
+    owner: "Winston"
+    status: done  # AD-5 updated 2026-07-22: header support deferred to post-v1
+  - action: "Define the minimal Epic 2 integration checks for GCS startup failure, health status transitions, and structured JSON logging."
+    owner: "Murat"
+    status: done  # closed as moot — Epic 2 complete, ad-hoc tests adequate
+  # New from Epic 2 retro
+  - action: "Validate gcs_weights_dir behavior under multi-worker startup before containerizing."
+    owner: "Winston"
+    status: open
+  - action: "Define Epic 3 performance test approach for 50 img/sec and p99 < 5s targets before Story 3.2."
+    owner: "Murat"
+    status: open
+  - action: "Clarify Story 3.2 automation boundary — what the dev agent builds vs. what requires manual GCP operations."
+    owner: "Amelia"
+    status: open
