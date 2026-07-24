@@ -4,7 +4,7 @@ baseline_commit: NO_VCS
 
 # Story 1.1: Project Scaffolding & Centralized Config
 
-Status: review
+Status: done
 
 ## Story
 
@@ -73,6 +73,10 @@ so that all subsequent modules have a validated foundation to build on.
 - [x] Task 5: Verify build (AC: #1)
   - [x] Run `uv sync` successfully
   - [x] Run `pytest tests/` — all tests pass
+
+### Review Findings
+
+- [x] [Review][Patch] Reject non-finite confidence thresholds [src/config.py:18]
 
 ## Dev Notes
 

@@ -81,6 +81,11 @@ class TestFailFast:
         with pytest.raises(ValueError, match="CONFIDENCE_THRESHOLD must be between 0.0 and 1.0"):
             load_settings()
 
+    def test_confidence_threshold_not_a_number(self, monkeypatch):
+        monkeypatch.setenv("CONFIDENCE_THRESHOLD", "nan")
+        with pytest.raises(ValueError, match="CONFIDENCE_THRESHOLD must be between 0.0 and 1.0"):
+            load_settings()
+
     def test_non_numeric_url_fetch_timeout(self, monkeypatch):
         monkeypatch.setenv("URL_FETCH_TIMEOUT", "fast")
         with pytest.raises(ValueError, match="URL_FETCH_TIMEOUT must be a valid integer"):
@@ -105,6 +110,17 @@ class TestFailFast:
         monkeypatch.setenv("MAX_IMAGE_RESOLUTION", "0")
         with pytest.raises(ValueError, match="MAX_IMAGE_RESOLUTION must be > 0"):
             load_settings()
+
+
+    def test_gcs_weights_dir_default(self, monkeypatch):
+        monkeypatch.delenv("GCS_WEIGHTS_DIR", raising=False)
+        s = load_settings()
+        assert s.gcs_weights_dir == "/tmp/model_weights"
+
+    def test_gcs_weights_dir_override(self, monkeypatch):
+        monkeypatch.setenv("GCS_WEIGHTS_DIR", "/mnt/weights")
+        s = load_settings()
+        assert s.gcs_weights_dir == "/mnt/weights"
 
 
 class TestImmutability:

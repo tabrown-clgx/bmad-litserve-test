@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from math import isfinite
 
 
 def _parse_float(name: str, default: float) -> float:
@@ -42,10 +43,13 @@ class Settings:
     model_weights_gcs_path: str | None = field(
         default_factory=lambda: os.environ.get("MODEL_WEIGHTS_GCS_PATH")
     )
+    gcs_weights_dir: str = field(
+        default_factory=lambda: os.environ.get("GCS_WEIGHTS_DIR", "/tmp/model_weights")
+    )
 
     def __post_init__(self) -> None:
         """Validate settings after initialization."""
-        if not (0.0 <= self.confidence_threshold <= 1.0):
+        if not isfinite(self.confidence_threshold) or not (0.0 <= self.confidence_threshold <= 1.0):
             raise ValueError(
                 f"CONFIDENCE_THRESHOLD must be between 0.0 and 1.0, got: {self.confidence_threshold}"
             )
@@ -64,6 +68,10 @@ class Settings:
         if self.max_image_resolution <= 0:
             raise ValueError(
                 f"MAX_IMAGE_RESOLUTION must be > 0, got: {self.max_image_resolution}"
+            )
+        if self.model_weights_gcs_path is not None and not self.model_weights_gcs_path.startswith("gs://"):
+            raise ValueError(
+                f"MODEL_WEIGHTS_GCS_PATH must be a valid gs:// URI, got: {self.model_weights_gcs_path!r}"
             )
 
 

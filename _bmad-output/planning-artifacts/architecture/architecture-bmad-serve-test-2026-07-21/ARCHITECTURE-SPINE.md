@@ -51,7 +51,8 @@ companions: []
 
 - **Binds:** FR-13
 - **Prevents:** Inability to correlate logs across caller and service
-- **Rule:** Caller supplies request ID via `X-Request-ID` header (primary) or `request_id` field in JSON body (fallback). Header takes precedence. Service generates a UUID v4 if neither is present. Request ID is threaded through all log entries for the request lifecycle via the logging module.
+- **Rule:** Caller supplies request ID via `request_id` field in JSON body. Service generates a UUID v4 if not present. Request ID is threaded through all log entries for the request lifecycle via the logging module.
+- **v1 Note:** `X-Request-ID` header support is deferred to post-v1. LitServe 0.2.17 does not expose raw HTTP headers in `decode_request`. The body field + UUID v4 fallback is the v1 mechanism. Header precedence may be added via ASGI middleware when LitServe supports it or the project upgrades.
 
 ### AD-6 — Structured Logging Module
 
