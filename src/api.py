@@ -180,6 +180,12 @@ class ObjectDetectionAPI(ls.LitAPI):
 
 
 if __name__ == "__main__":
+    # Workaround: litserve 0.2.17 crashes if mcp package is present but
+    # MCPServer import fails internally. Disable MCP detection.
+    import sys as _sys
+    if "mcp" not in _sys.modules:
+        _sys.modules["mcp"] = None  # type: ignore[assignment]
+
     api = ObjectDetectionAPI()
     server = ls.LitServer(api)
     server.run(port=8080)

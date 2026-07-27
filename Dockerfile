@@ -1,14 +1,14 @@
 FROM nvcr.io/nvidia/pytorch:26.06-py3
 
-# Install uv for reproducible dependency management
-RUN pip install uv==0.7.12
-
 WORKDIR /app
 
-# Install production dependencies into system Python
-ENV UV_PROJECT_ENVIRONMENT=/usr/local/lib/python3.12/dist-packages
+# Create a venv that inherits system site-packages (torch, torchvision from NGC)
+# and install remaining production deps into it.
+RUN python3 -m venv /opt/venv --system-site-packages
+ENV PATH="/opt/venv/bin:$PATH"
+
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
+RUN pip install --no-cache-dir litserve==0.2.17 google-cloud-storage>=2.18.0
 
 # Copy application source
 COPY src/ ./src/

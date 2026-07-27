@@ -10,8 +10,8 @@ import PIL.Image
 import torch
 import torchvision.transforms.functional as F
 from torchvision.models.detection import (
-    SSDLite320_MobileNet_V3_Large_Weights,
-    ssdlite320_mobilenet_v3_large,
+    FasterRCNN_MobileNet_V3_Large_FPN_Weights,
+    fasterrcnn_mobilenet_v3_large_fpn,
 )
 
 from src.config import settings
@@ -31,39 +31,20 @@ class Detection:
 # Preprocessing helpers
 # ---------------------------------------------------------------------------
 
-_TARGET = 320
-_PAD_COLOR = (114, 114, 114)
 
+def _to_tensor(image: PIL.Image.Image) -> torch.Tensor:
+    """Convert a PIL image to a CHW float tensor in [0, 1].
 
-def _letterbox(image: PIL.Image.Image) -> tuple[torch.Tensor, float, float, int, int]:
-    """Resize image to 320×320 with letterboxing (gray padding).
+    FasterRCNN handles its own internal resizing, so no letterboxing is needed.
 
-    Returns:
-        tensor: CHW float tensor in [0, 1] ready for the model
-        scale_x: realized horizontal resize scale factor
-        scale_y: realized vertical resize scale factor
-        pad_left: horizontal padding in pixels
-        pad_top:  vertical padding in pixels
+    Raises:
+        ValueError: If image dimensions are not positive.
     """
     w, h = image.size
     if w <= 0 or h <= 0:
         raise ValueError("Image dimensions must be positive")
 
-    scale = min(_TARGET / w, _TARGET / h)
-    new_w = int(w * scale)
-    new_h = int(h * scale)
-    scale_x = new_w / w
-    scale_y = new_h / h
-
-    resized = image.resize((new_w, new_h), PIL.Image.BILINEAR)
-
-    canvas = PIL.Image.new("RGB", (_TARGET, _TARGET), _PAD_COLOR)
-    pad_left = (_TARGET - new_w) // 2
-    pad_top = (_TARGET - new_h) // 2
-    canvas.paste(resized, (pad_left, pad_top))
-
-    tensor = F.to_tensor(canvas)  # [0, 1] float, CHW
-    return tensor, scale_x, scale_y, pad_left, pad_top
+    return F.to_tensor(image.convert("RGB"))  # CHW float [0, 1]
 
 
 # ---------------------------------------------------------------------------
@@ -72,17 +53,17 @@ def _letterbox(image: PIL.Image.Image) -> tuple[torch.Tensor, float, float, int,
 
 def _postprocess(
     raw_outputs: list[dict],
-    meta: list[tuple[int, int, float, float, int, int]],  # (orig_w, orig_h, scale_x, scale_y, pad_left, pad_top)
+    image_sizes: list[tuple[int, int]],  # (orig_w, orig_h) per image
     confidence_threshold: float,
     categories: list[str],
 ) -> list[list[Detection]]:
-    """Map raw model outputs back to original image coordinates.
+    """Map raw model outputs back to normalized [0, 1] coordinates.
 
-    raw_outputs: list of dicts with 'boxes' (N,4 pixel in 320-space),
-                 'labels' (N,), 'scores' (N,) — one dict per image.
+    raw_outputs: list of dicts with 'boxes' (N,4 absolute pixel coords in
+                 original image space), 'labels' (N,), 'scores' (N,).
     """
     results: list[list[Detection]] = []
-    for output, (orig_w, orig_h, scale_x, scale_y, pad_left, pad_top) in zip(raw_outputs, meta):
+    for output, (orig_w, orig_h) in zip(raw_outputs, image_sizes):
         detections: list[Detection] = []
         boxes = output["boxes"]    # Tensor[N, 4]
         labels = output["labels"]  # Tensor[N]
@@ -97,13 +78,13 @@ def _postprocess(
             if label_int <= 0 or label_int >= len(categories):
                 continue  # background or out-of-range
 
-            x_min_320, y_min_320, x_max_320, y_max_320 = box.tolist()
+            x_min_px, y_min_px, x_max_px, y_max_px = box.tolist()
 
-            # Reverse letterbox using the realized resize scale, then normalize.
-            x_min = max(0.0, min(1.0, (x_min_320 - pad_left) / scale_x / orig_w))
-            y_min = max(0.0, min(1.0, (y_min_320 - pad_top) / scale_y / orig_h))
-            x_max = max(0.0, min(1.0, (x_max_320 - pad_left) / scale_x / orig_w))
-            y_max = max(0.0, min(1.0, (y_max_320 - pad_top) / scale_y / orig_h))
+            # Normalize to [0, 1] against the original image dimensions.
+            x_min = max(0.0, min(1.0, x_min_px / orig_w))
+            y_min = max(0.0, min(1.0, y_min_px / orig_h))
+            x_max = max(0.0, min(1.0, x_max_px / orig_w))
+            y_max = max(0.0, min(1.0, y_max_px / orig_h))
 
             detections.append(Detection(
                 bbox=[x_min, y_min, x_max, y_max],
@@ -120,7 +101,7 @@ def _postprocess(
 # ---------------------------------------------------------------------------
 
 class InferenceUnit:
-    """Wraps the SSDLite model and exposes a single callable interface."""
+    """Wraps the FasterRCNN model and exposes a single callable interface."""
 
     def __init__(self, model: torch.nn.Module, categories: list[str], device: torch.device) -> None:
         self._model = model
@@ -136,20 +117,20 @@ class InferenceUnit:
         if not images:
             return []
 
-        # Preprocess
+        # Preprocess — FasterRCNN handles its own resizing internally.
         tensors: list[torch.Tensor] = []
-        meta: list[tuple[int, int, float, float, int, int]] = []
+        image_sizes: list[tuple[int, int]] = []
         for img in images:
             orig_w, orig_h = img.size
-            tensor, scale_x, scale_y, pad_left, pad_top = _letterbox(img)
+            tensor = _to_tensor(img)
             tensors.append(tensor.to(self._device))
-            meta.append((orig_w, orig_h, scale_x, scale_y, pad_left, pad_top))
+            image_sizes.append((orig_w, orig_h))
 
-        # Inference — SSDLite expects list[Tensor] (CHW), not a batched tensor
+        # Inference — FasterRCNN expects list[Tensor] (CHW float [0,1])
         with torch.no_grad():
             raw_outputs = self._model(tensors)
 
-        return _postprocess(raw_outputs, meta, confidence_threshold, self._categories)
+        return _postprocess(raw_outputs, image_sizes, confidence_threshold, self._categories)
 
 
 # ---------------------------------------------------------------------------
@@ -247,11 +228,11 @@ def _load_weights_from_local(local_dir: Path) -> tuple[torch.nn.Module, list[str
 
     # Instantiate model and load state dict
     try:
-        model = ssdlite320_mobilenet_v3_large(weights=None, num_classes=len(categories))
+        model = fasterrcnn_mobilenet_v3_large_fpn(weights=None, num_classes=len(categories))
         model.load_state_dict(state_dict)
     except Exception as exc:
         raise RuntimeError(
-            f"Weight file is incompatible with ssdlite320_mobilenet_v3_large architecture — {exc}"
+            f"Weight file is incompatible with fasterrcnn_mobilenet_v3_large_fpn architecture — {exc}"
         ) from exc
 
     model.eval()
@@ -264,7 +245,7 @@ def _load_weights_from_local(local_dir: Path) -> tuple[torch.nn.Module, list[str
 # ---------------------------------------------------------------------------
 
 def setup(device: str) -> InferenceUnit:
-    """Load SSDLite320-MobileNetV3 and return an InferenceUnit.
+    """Load FasterRCNN-MobileNetV3-Large-FPN and return an InferenceUnit.
 
     When ``settings.model_weights_gcs_path`` is set, downloads weights and
     class-name mapping from GCS.  Otherwise uses TorchVision pretrained
@@ -282,8 +263,8 @@ def setup(device: str) -> InferenceUnit:
         return InferenceUnit(model=model, categories=categories, device=target_device)
 
     # Pretrained weights flow (existing behavior)
-    weights = SSDLite320_MobileNet_V3_Large_Weights.COCO_V1
-    model = ssdlite320_mobilenet_v3_large(weights=weights)
+    weights = FasterRCNN_MobileNet_V3_Large_FPN_Weights.COCO_V1
+    model = fasterrcnn_mobilenet_v3_large_fpn(weights=weights)
     model.eval()
 
     target_device = torch.device(device)

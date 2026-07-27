@@ -1,0 +1,123 @@
+post_error_log — Issues encountered writing and running bench/run.sh + bench/start.sh
+======================================================================================
+Date: 2026-07-24
+
+Issues are listed in the order they were discovered and resolved.
+
+───────────────────────────────────────────────────────────────────────────────
+ISSUE 1 — Model switch: _letterbox import broken in test suite
+───────────────────────────────────────────────────────────────────────────────
+File   : tests/unit/test_model_loader.py, line 23
+Error  : ImportError: cannot import name '_letterbox' from 'src.model_loader'
+Cause  : The previous model (SSDLite) required a custom _letterbox() helper that
+         padded images to a fixed 320x320 canvas.  After switching to
+         fasterrcnn_mobilenet_v3_large_fpn (which handles resizing internally),
+         _letterbox was replaced with a simpler _to_tensor() function, but the
+         test file still imported the old name.
+Fix    : Updated test file to import _to_tensor instead of _letterbox.
+         Replaced all TestLetterbox tests with TestToTensor tests that match
+         the new simpler contract.  Removed letterbox-specific coordinate-mapping
+         tests and replaced them with direct pixel-normalisation equivalents.
+         Also replaced the ssdlite320_mobilenet_v3_large import and all mock
+         patch targets (SSDLite320_MobileNet_V3_Large_Weights,
+         ssdlite320_mobilenet_v3_large) with their FasterRCNN counterparts.
+
+───────────────────────────────────────────────────────────────────────────────
+ISSUE 2 — _postprocess signature mismatch after model switch
+───────────────────────────────────────────────────────────────────────────────
+File   : tests/unit/test_model_loader.py, TestPostprocess class
+Error  : (would have failed at runtime) tests called _postprocess with old
+         6-tuple meta format (orig_w, orig_h, scale_x, scale_y, pad_left, pad_top)
+Cause  : The refactored _postprocess no longer needs letterbox metadata; it
+         accepts (orig_w, orig_h) tuples only since FasterRCNN returns boxes in
+         the original image's pixel space.
+Fix    : All test call sites updated from meta=[(w, h, sx, sy, pl, pt)] to
+         image_sizes=[(w, h)].  Removed tests that verified letterbox reverse-
+         mapping arithmetic (test_coordinate_mapping_with_padding,
+         test_coordinate_mapping_uses_realized_resize_scale) as those
+         concepts no longer apply.
+
+───────────────────────────────────────────────────────────────────────────────
+ISSUE 3 — LitServe startup crash: NameError MCPServer not defined
+───────────────────────────────────────────────────────────────────────────────
+File   : litserve/mcp.py, line 492 (_LitMCPServerConnector.__init__)
+Error  : NameError: name 'MCPServer' is not defined
+Cause  : litserve 0.2.17 unconditionally instantiates _LitMCPServerConnector
+         during server startup, but the top-level import of MCPServer from
+         the `mcp` package is guarded by a try/except — so MCPServer ends up
+         undefined in the module namespace when the `mcp` package is present
+         but broken/partially installed.
+Fix    : In src/api.py __main__ block, set sys.modules['mcp'] = None before
+         importing litserve so that litserve.utils.is_package_installed('mcp')
+         returns False. This causes _MCP_AVAILABLE to be False, bypassing the
+         _LitMCPServerConnector instantiation entirely.
+         This is a litserve 0.2.17 bug.
+
+───────────────────────────────────────────────────────────────────────────────
+ISSUE 4 — bench/run.sh payload format mismatch
+───────────────────────────────────────────────────────────────────────────────
+File   : bench/run.sh
+Error  : (design issue, caught before running) oclitserve bench used
+         {"b64": "<base64>"} but bmad's /predict endpoint expects
+         {"images": ["data:image/jpeg;base64,<base64>"]}
+Cause  : Different API contracts between the two services.
+Fix    : Changed payload construction in run.sh from
+           printf '{"b64":"%s"}' "$B64"
+         to
+           printf '{"images":["data:image/jpeg;base64,%s"]}' "$B64"
+         to match the bmad ObjectDetectionAPI.decode_request() schema.
+
+───────────────────────────────────────────────────────────────────────────────
+ISSUE 5 — Dockerfile: uv sync fails — "not a valid Python environment"
+───────────────────────────────────────────────────────────────────────────────
+File   : Dockerfile, line 11 (RUN uv sync --frozen --no-dev)
+Error  : error: Project virtual environment directory
+         `/usr/local/lib/python3.12/dist-packages` cannot be used because it
+         is not a valid Python environment (no Python executable was found)
+Cause  : The NGC pytorch base image installs Python at /usr/bin/python3 and
+         packages into /usr/local/lib/python3.12/dist-packages, but that
+         directory is NOT a real venv (no pyvenv.cfg, no bin/python).
+         uv sync requires UV_PROJECT_ENVIRONMENT to point to a proper venv.
+         Setting UV_PYTHON=/usr/bin/python3 alone was insufficient because
+         uv still validates the environment directory structure.
+Fix    : Rewrote Dockerfile to:
+         1. Create a real venv: python3 -m venv /opt/venv --system-site-packages
+            (inherits NGC's pre-installed torch/torchvision)
+         2. Set PATH="/opt/venv/bin:$PATH"
+         3. Use plain pip install for the remaining deps (litserve,
+            google-cloud-storage) since uv sync requires the full lockfile
+            to resolve against a proper venv which adds complexity.
+         This approach leverages NGC's CUDA-optimized torch builds while
+         adding only the extra dependencies.
+
+───────────────────────────────────────────────────────────────────────────────
+ISSUE 6 — bench/run.sh: data URI prefix causes "Base64 data is invalid"
+───────────────────────────────────────────────────────────────────────────────
+File   : bench/run.sh
+Error  : All responses returned {"error_type":"invalid_image","error":"Base64
+         data is invalid"} — GPU never spiked because no inference ran.
+Cause  : The payload was built as:
+           {"images":["data:image/jpeg;base64,<b64>"]}
+         The input_resolver treats any string containing "://" as a URL and
+         attempts to fetch it.  When that fails it is not a valid URL either.
+         The API expects raw base64 strings WITHOUT a data-URI prefix.
+Fix    : Changed payload construction to:
+           printf '{"images":["%s"]}' "$B64"
+         (plain base64, no prefix).  Confirmed real detections are returned
+         and GPU inference executes.
+
+───────────────────────────────────────────────────────────────────────────────
+FINAL BENCHMARK RESULT (T4 GPU, FasterRCNN-MobileNetV3-Large-FPN)
+───────────────────────────────────────────────────────────────────────────────
+Concurrency : 50
+Duration    : 30s
+Total reqs  : 546
+Req/sec     : 17.50
+Avg latency : 2.81s
+P50 latency : 3.02s
+P95 latency : 3.31s
+P99 latency : 3.41s
+Slowest     : 3.44s
+Fastest     : 119ms
+Errors      : 0  (all 200 OK)
+Size/request: 928 bytes (real detections: person, dog, etc.)
